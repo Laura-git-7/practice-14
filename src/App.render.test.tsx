@@ -42,3 +42,19 @@ describe('App: invalid time input does not crash (AC6)', () => {
     ).toBeTruthy();
   });
 });
+
+/** Issue #3: the new 121-minute message is shown in the rendered UI, not only returned by validateInput. */
+describe('App: 121-minute request shows the improved message (AC2, AC6)', () => {
+  it('renders minutes over the limit and the suggested end time', () => {
+    render(<App />);
+    fireEvent.change(screen.getByLabelText(/^Current time/), { target: { value: '08:00' } });
+    fireEvent.change(screen.getByLabelText(/^Start/), { target: { value: '20:00' } });
+    fireEvent.change(screen.getByLabelText(/^End/), { target: { value: '22:01' } });
+
+    expect(
+      screen.getByText(
+        'Requested duration is 121 min, which is 1 min over the 120-minute limit. Choose an end time no later than 22:00.'
+      )
+    ).toBeTruthy();
+  });
+});

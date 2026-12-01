@@ -321,3 +321,81 @@ describe('regression: past time, reversed interval, duration, blocked room, over
     expect(sampleRoom).toEqual(snapshot);
   });
 });
+
+describe('issue #3: duration boundary regression (121-minute message)', () => {
+  it('AC2 accepts exactly 120 minutes on a free slot', () => {
+    expect(check(openRoom, at(9), at(13), at(15))).toEqual({ decision: 'available', reasons: [] });
+  });
+
+  it('AC2/AC6 rejects 121 minutes with the exact new message', () => {
+    expect(check(openRoom, at(9), at(13), at(15, 1))).toEqual({
+      decision: 'unavailable',
+      reasons: [
+        'Requested duration is 121 min, which is 1 min over the 120-minute limit. Choose an end time no later than 15:00.',
+      ],
+    });
+  });
+
+  it('AC6 reports how many minutes over the limit for a much longer request', () => {
+    expect(check(openRoom, at(9), at(13), at(17)).reasons).toEqual([
+      'Requested duration is 240 min, which is 120 min over the 120-minute limit. Choose an end time no later than 15:00.',
+    ]);
+  });
+
+  it('AC6 rejects a 0-minute request with an ordering message, not a duration message', () => {
+    expect(check(openRoom, at(9), at(13), at(13)).reasons).toEqual([
+      'Start time must be earlier than end time.',
+    ]);
+  });
+
+  it('AC6 rejects a reversed interval with an ordering message', () => {
+    expect(check(openRoom, at(9), at(14), at(13)).reasons).toEqual([
+      'Start time must be earlier than end time.',
+    ]);
+  });
+
+  it('end of day: 22:30-24:00 (90 min) is valid and ends exactly at 24:00', () => {
+    expect(check(openRoom, at(9), at(22, 30), at(24)).decision).toBe('available');
+  });
+
+  it('end of day: 21:59-24:00 (121 min) suggests 23:59, never a time past 24:00', () => {
+    expect(check(openRoom, at(9), at(21, 59), at(24)).reasons).toEqual([
+      'Requested duration is 121 min, which is 1 min over the 120-minute limit. Choose an end time no later than 23:59.',
+    ]);
+  });
+
+  it('the suggested end time is always a valid 120-minute interval', () => {
+    for (const start of [at(13), at(17, 30), at(21, 59)]) {
+      const reasons = check(openRoom, at(9), start, start + MAX_DURATION + 1).reasons;
+      const suggested = /no later than (\d{2}:\d{2})\./.exec(reasons[0])?.[1];
+      expect(suggested).toBe(fmtTime(start + MAX_DURATION));
+      expect(parseTime(suggested as string)).toBeLessThanOrEqual(MINUTES_PER_DAY);
+    }
+  });
+
+  it('a 121-minute request overlapping a booking reports both the duration and the overlap', () => {
+    expect(check(openRoom, at(9), at(10, 30), at(12, 31)).reasons).toEqual([
+      'Requested duration is 121 min, which is 1 min over the 120-minute limit. Choose an end time no later than 12:30.',
+      'Overlaps with existing bookings: 10:00–11:00, 11:30–12:30.',
+    ]);
+  });
+
+  it('a blocked room still reports the block first for a 121-minute request', () => {
+    const room = { ...openRoom, blocked: true, blockReason: 'Power outage' };
+    expect(check(room, at(9), at(13), at(15, 1)).reasons[0]).toBe(
+      'Room is blocked — Power outage; no bookings can be checked.'
+    );
+  });
+
+  it('adjacent intervals around a booking remain available', () => {
+    expect(check(openRoom, at(9), at(9), at(10)).decision).toBe('unavailable'); // start not after now
+    expect(check(openRoom, at(8), at(9), at(10)).decision).toBe('available'); // ends when b1 starts
+    expect(check(openRoom, at(8), at(11), at(11, 30)).decision).toBe('available'); // between b1 and b2
+  });
+
+  it('AC5 keeps the room and bookings unchanged after a 121-minute check', () => {
+    const before = JSON.stringify(sampleRoom);
+    check(sampleRoom, at(8), at(20), at(22, 1));
+    expect(JSON.stringify(sampleRoom)).toBe(before);
+  });
+});
